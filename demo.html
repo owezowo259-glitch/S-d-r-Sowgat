@@ -942,7 +942,8 @@ function fotoSec(k, uzyn, kal, kamera) {
   const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; if (kamera) i.capture = "environment";
   i.onchange = async () => {
     const f = i.files[0]; if (!f) return;
-    try { await fotoYaz(k, await kicelt(f, uzyn, kal)); const u = FOTO.url.get(k); if (u) { URL.revokeObjectURL(u); FOTO.url.delete(k); } ciz(); }
+    try { await fotoYaz(k, await kicelt(f, uzyn, kal)); const u = FOTO.url.get(k); if (u) { URL.revokeObjectURL(u); FOTO.url.delete(k); } ciz();
+      if (k.startsWith("g:")) { const [, gid, t] = k.split(":"), g = KURSLAR.flatMap(x => db.kurslar[x]).find(x => x.id === gid); if (g) await yuzBarla(g, t); } }
     catch (e) { bildir("Surat ýatda saklanmady"); }
   };
   i.click();
@@ -964,12 +965,15 @@ async function fotoGor(k, sozlar, uzyn, kal, kamera) {
 // ---- Ýüz tanamak (face-api.js, telefonda işleýär). Faýllar: yuz/face-api.js we yuz/model/ ----
 let yuzNetije = null;
 const YUZ_ESIK = 0.6;
+const YUZ_CDN = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/";
+const yuzSkript = src => new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = src; sc.onload = ok; sc.onerror = () => { sc.remove(); no(new Error("Ýüz tanamak faýly ýüklenmedi (internet barla)")); }; document.head.appendChild(sc); });
 async function yuzKitap() {
-  if (!window.faceapi) await new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "yuz/face-api.js"; sc.onload = ok; sc.onerror = () => no(new Error("lib")); document.head.appendChild(sc); });
+  if (!window.faceapi) await yuzSkript("yuz/face-api.js").catch(() => yuzSkript(YUZ_CDN + "dist/face-api.js"));
   const f = window.faceapi; if (f.__ok) return;
   if (f.tf && f.tf.ready) await f.tf.ready();
-  const u = "yuz/model";
-  await Promise.all([f.nets.ssdMobilenetv1.loadFromUri(u), f.nets.faceLandmark68Net.loadFromUri(u), f.nets.faceRecognitionNet.loadFromUri(u)]);
+  const yukle = u => Promise.all([f.nets.ssdMobilenetv1.loadFromUri(u), f.nets.faceLandmark68Net.loadFromUri(u), f.nets.faceRecognitionNet.loadFromUri(u)]);
+  const yerli = () => Promise.all([["ssdMobilenetv1", "ssd_mobilenetv1_model"], ["faceLandmark68Net", "face_landmark_68_model"], ["faceRecognitionNet", "face_recognition_model"]].map(([n, m]) => f.nets[n].loadFromUri("yuz/model/" + m + ".json")));
+  await yerli().catch(() => yukle(YUZ_CDN + "model"));
   f.__ok = true;
 }
 const yuzOpt = () => new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 });
@@ -998,8 +1002,19 @@ async function yuzBarla(g, tarih) {
       if (d === null) suratYok.push(o); else if (d === false) yuzsiz.push(o);
       else if (faces.some(f => yuzAralyk(Array.from(f.descriptor), d) < YUZ_ESIK)) tapyldy.push(o); else tapylmadyk.push(o);
     }
-    yuzNetije = { gid: g.id, tarih, faces: faces.length, tapylmadyk, tapyldy, suratYok, yuzsiz, sec: new Set(tapylmadyk.map(o => o.id)) };
-  } catch (e) { yuzNetije = null; bildir("Ýüz tanamak işlemedi. “yuz” papkasyndaky faýllary barlaň."); }
+    yuzNetije = { gid: g.id, tarih, faces: faces.length, tapylmadyk, tapyldy, suratYok, yuzsiz, sec: new Set(tapylmadyk.map(o => o.id)), awto: [] };
+    const barlanan = tapyldy.length + tapylmadyk.length, y = yoklama;
+    // surat erbet bolsa (hiç kim ýa-da köp talyp tapylmasa) awtomatik bellenmeýär
+    if (tapyldy.length && tapylmadyk.length <= barlanan * 0.6 && y && gorunum.grup === g.id && y.tarih === tarih && !prakGulp(gorunum.kurs, tarih) && !dyncGun(tarih)) {
+      for (const o of tapylmadyk) if (!y.yok.has(o.id) && !y.gija.has(o.id) && !gadagan(gorunum.kurs, o)) { y.yok.add(o.id); yuzNetije.awto.push(o); }
+      if (yuzNetije.awto.length) y.kayitli = false;
+    }
+  } catch (e) {
+    yuzNetije = null;
+    const yollar = ["yuz/face-api.js", ...["ssd_mobilenetv1_model", "face_landmark_68_model", "face_recognition_model"].flatMap(m => ["yuz/model/" + m + ".json", "yuz/model/" + m + ".bin"])];
+    const yok = (await Promise.all(yollar.map(u => fetch(u, { cache: "no-store" }).then(r => r.ok ? "" : u, () => u)))).filter(Boolean);
+    bildir(yok.length ? "Bu faýllar tapylmady:\n" + yok.join("\n") : "Ýüz tanamak işlemedi: " + (e && e.message ? e.message : e));
+  }
   ciz();
 }
 // köne topar suratlaryny we pozulan talyplaryň suratlaryny arassalamak
@@ -1017,6 +1032,7 @@ function yuzHtml(g, y) {
   const bar = o => y.yok.has(o.id) || y.gija.has(o.id);
   const t = n.tapylmadyk.filter(o => !bar(o));
   let h = `<div class="panel"><b>🔍 Surat netijesi</b><div class="muted">Fotoda ${n.faces} ýüz tapyldy · ${g.ogr.length} talyp</div>`;
+  if (n.awto.length) h += `<div class="bad" style="margin-top:6px">Awtomatik “Gelmedi” bellendi (${n.awto.length}): ${ad(n.awto)}. Barlaň we “Ýatda sakla” basyň.</div>`;
   if (!n.faces) h += `<div class="bad" style="margin-top:6px">Fotoda ýüz tapylmady. Suraty ýagtylykda, ýakyndan çekiň. Hiç kim gelmedi diýlip bellenmedi.</div>`;
   else {
     const barlan = g.ogr.length - n.suratYok.length - n.yuzsiz.length;
@@ -1059,7 +1075,7 @@ function grupCiz() {
     ${g.ogr.map(o => `<div class="row"><span style="flex:1">${esc(o.ad)}</span><button data-os="${o.id}" aria-label="Sil">✕</button></div>`).join("")}` : ""}`;
 
   ana.querySelectorAll("[data-fo]").forEach(b => b.onclick = e => { e.stopPropagation(); fotoGor("o:" + b.dataset.fo, g.ogr.find(o => o.id === b.dataset.fo).ad, 320, 0.8, false); });
-  const gf = ana.querySelector("[data-gf]"); if (gf) gf.onclick = () => fotoGor("g:" + g.id + ":" + y.tarih, g.ad + " · " + tgoster(y.tarih), 1280, 0.7, true);
+  const gf = ana.querySelector("[data-gf]"); if (gf) gf.onclick = () => fotoGor("g:" + g.id + ":" + y.tarih, g.ad + " · " + tgoster(y.tarih), 2048, 0.8, true);
   const yb = ana.querySelector("[data-yuz]"); if (yb) yb.onclick = () => yuzBarla(g, y.tarih);
   ana.querySelectorAll("[data-yc]").forEach(c => c.onchange = () => { c.checked ? yuzNetije.sec.add(c.dataset.yc) : yuzNetije.sec.delete(c.dataset.yc); ciz(); });
   const yy = ana.querySelector("[data-yuzyap]"); if (yy) yy.onclick = () => { yuzNetije = null; ciz(); };
