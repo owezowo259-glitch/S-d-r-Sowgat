@@ -164,16 +164,16 @@ button:active { transform: scale(.97); opacity: .8; }
 <main id="ana"></main>
 
 <script>
-try { if (!localStorage.getItem("maliye:demo7")) {
+try { if (!localStorage.getItem("maliye:demo8")) {
   const gun = n => { const d = new Date(); d.setDate(d.getDate() - n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
   const kayit = { d2: {} };
   [0, 2, 3, 5, 9, 10].forEach((n, i) => { kayit.d2[gun(n)] = { yok: i < 5 ? ["a2"] : [], gija: i > 0 ? ["a1"] : [] }; });
-  localStorage.setItem("maliye:demo7", JSON.stringify({ kurslar: { "1": [], "2": [{ id: "d2", ad: "0231-B", ogr: [{ id: "a1", ad: "Aman Meredow" }, { id: "a2", ad: "Nusga Talyp" }] }], "3": [], "4": [{ id: "d4", ad: "DEMO-4", ogr: [{ id: "a3", ad: "Nusga Talyp 4" }] }], "M": [] }, kayit, careler: [], wagt: { "2": "ir" } }));
-  localStorage.setItem("maliye:demo7:gorulen", "49");
+  localStorage.setItem("maliye:demo8", JSON.stringify({ kurslar: { "1": [], "2": [{ id: "d2", ad: "0231-B", ogr: [{ id: "a1", ad: "Aman Meredow" }, { id: "a2", ad: "Nusga Talyp" }, { id: "a5", ad: "Maral Orazowa" }, { id: "a6", ad: "Serdar Hajyýew" }] }], "3": [], "4": [{ id: "d4", ad: "DEMO-4", ogr: [{ id: "a3", ad: "Nusga Talyp 4" }] }], "M": [] }, kayit, careler: [], wagt: { "2": "ir" } }));
+  localStorage.setItem("maliye:demo8:gorulen", "49");
 } } catch (e) {}
 </script>
 <script>
-const KEY = "maliye:demo7", GUN_SAYISI = 365; // kayıtlar 1 yıl saklanır
+const KEY = "maliye:demo8", GUN_SAYISI = 365; // kayıtlar 1 yıl saklanır
 const KURSLAR = ["1", "2", "3", "4", "M"];
 // ---------- Täzelikler penjiresi ----------
 // Her täze wersiýada WERSIYA_N 1 ulaldylýar we CHANGELOG-a täze setir goşulýar.
@@ -923,8 +923,8 @@ const fotoDB = () => FOTO.db || (FOTO.db = new Promise((ok, no) => {
 }));
 const fotoIs = (m, k, v) => fotoDB().then(d => new Promise((ok, no) => { const t = d.transaction("f", m), st = t.objectStore("f"), q = m === "readonly" ? st.get(k) : v === undefined ? st.delete(k) : st.put(v, k); t.oncomplete = () => ok(q.result); t.onerror = () => no(t.error); }));
 const fotoAl = k => fotoIs("readonly", k).catch(() => null);
-const fotoYaz = (k, b) => fotoIs("readwrite", k, b);
-const fotoPoz = k => fotoIs("readwrite", k).catch(() => {});
+const fotoYaz = (k, b) => { if (k[0] === "o") fotoIs("readwrite", "d" + k.slice(1)).catch(() => {}); return fotoIs("readwrite", k, b); };
+const fotoPoz = k => { if (k[0] === "o") fotoIs("readwrite", "d" + k.slice(1)).catch(() => {}); return fotoIs("readwrite", k).catch(() => {}); };
 async function kicelt(file, uzyn, kal) {
   const bm = await createImageBitmap(file, { imageOrientation: "from-image" }), k = Math.min(1, uzyn / Math.max(bm.width, bm.height));
   const c = document.createElement("canvas"); c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k);
@@ -961,6 +961,47 @@ async function fotoGor(k, sozlar, uzyn, kal, kamera) {
   };
   document.body.appendChild(d);
 }
+// ---- Ýüz tanamak (face-api.js, telefonda işleýär). Faýllar: yuz/face-api.js we yuz/model/ ----
+let yuzNetije = null;
+const YUZ_ESIK = 0.6;
+async function yuzKitap() {
+  if (!window.faceapi) await new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "yuz/face-api.js"; sc.onload = ok; sc.onerror = () => no(new Error("lib")); document.head.appendChild(sc); });
+  const f = window.faceapi; if (f.__ok) return;
+  if (f.tf && f.tf.ready) await f.tf.ready();
+  const u = "yuz/model";
+  await Promise.all([f.nets.ssdMobilenetv1.loadFromUri(u), f.nets.faceLandmark68Net.loadFromUri(u), f.nets.faceRecognitionNet.loadFromUri(u)]);
+  f.__ok = true;
+}
+const yuzOpt = () => new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 });
+const yuzAralyk = (a, b) => Math.sqrt(a.reduce((t, v, i) => t + (v - b[i]) * (v - b[i]), 0));
+// talyp suratyndan ýüz belgisi: null = surat ýok, false = suratda ýüz tapylmady
+async function ogrBelgi(oid) {
+  const kesh = await fotoAl("d:" + oid); if (kesh) return kesh;
+  const b = await fotoAl("o:" + oid); if (!b) return null;
+  const r = await faceapi.detectSingleFace(await faceapi.bufferToImage(b), yuzOpt()).withFaceLandmarks().withFaceDescriptor();
+  if (!r) return false;
+  const d = Array.from(r.descriptor); await fotoIs("readwrite", "d:" + oid, d).catch(() => {}); return d;
+}
+async function yuzBarla(g, tarih) {
+  const gb = await fotoAl("g:" + g.id + ":" + tarih);
+  if (!gb) return bildir("Ilki bilen topar suratyny çekiň");
+  yuzNetije = { gid: g.id, tarih, yuk: true }; ciz();
+  const mesaj = t => { const el = document.getElementById("yuzMesaj"); if (el) el.textContent = t; };
+  try {
+    mesaj("⏳ Ýüz tanamak faýllary ýüklenýär…"); await yuzKitap();
+    mesaj("⏳ Topar suraty barlanýar…");
+    const faces = await faceapi.detectAllFaces(await faceapi.bufferToImage(gb), yuzOpt()).withFaceLandmarks().withFaceDescriptors();
+    const tapylmadyk = [], tapyldy = [], suratYok = [], yuzsiz = [];
+    for (const [i, o] of g.ogr.entries()) {
+      mesaj("⏳ Talyplar deňeşdirilýär… " + (i + 1) + "/" + g.ogr.length);
+      const d = await ogrBelgi(o.id);
+      if (d === null) suratYok.push(o); else if (d === false) yuzsiz.push(o);
+      else if (faces.some(f => yuzAralyk(Array.from(f.descriptor), d) < YUZ_ESIK)) tapyldy.push(o); else tapylmadyk.push(o);
+    }
+    yuzNetije = { gid: g.id, tarih, faces: faces.length, tapylmadyk, tapyldy, suratYok, yuzsiz, sec: new Set(tapylmadyk.map(o => o.id)) };
+  } catch (e) { yuzNetije = null; bildir("Ýüz tanamak işlemedi. “yuz” papkasyndaky faýllary barlaň."); }
+  ciz();
+}
 // köne topar suratlaryny we pozulan talyplaryň suratlaryny arassalamak
 async function fotoArassa() {
   try {
@@ -968,6 +1009,23 @@ async function fotoArassa() {
     const keys = await new Promise(ok => { const q = d.transaction("f").objectStore("f").getAllKeys(); q.onsuccess = () => ok(q.result); });
     keys.forEach(k => { if (k.startsWith("g:") ? k.split(":")[2] < sinir() : !ids.has(k.slice(2))) fotoPoz(k); });
   } catch (e) {}
+}
+function yuzHtml(g, y) {
+  const n = yuzNetije; if (!n || n.gid !== g.id || n.tarih !== y.tarih) return "";
+  if (n.yuk) return `<div class="panel" id="yuzMesaj">⏳ Barlanýar…</div>`;
+  const ad = a => a.map(o => esc(o.ad)).join(", ");
+  const bar = o => y.yok.has(o.id) || y.gija.has(o.id);
+  const t = n.tapylmadyk.filter(o => !bar(o));
+  let h = `<div class="panel"><b>🔍 Surat netijesi</b><div class="muted">Fotoda ${n.faces} ýüz tapyldy · ${g.ogr.length} talyp</div>`;
+  if (!n.faces) h += `<div class="bad" style="margin-top:6px">Fotoda ýüz tapylmady. Suraty ýagtylykda, ýakyndan çekiň. Hiç kim gelmedi diýlip bellenmedi.</div>`;
+  else {
+    const barlan = g.ogr.length - n.suratYok.length - n.yuzsiz.length;
+    if (barlan && n.tapylmadyk.length > barlan * 0.6) h += `<div class="late" style="margin-top:6px">Köp talyp tapylmady: surat ýeterlik açyk däl bolup biler.</div>`;
+    h += t.length ? `<div class="muted" style="margin-top:6px">Fotoda tapylmadyklar (ýalňyşlyk bolup biler, barlaň):</div>` + t.map(o => `<label class="row" style="align-items:center"><input type="checkbox" data-yc="${o.id}" ${n.sec.has(o.id) ? "checked" : ""}><span style="flex:1">${esc(o.ad)}</span></label>`).join("") + `<button class="primary" data-yuzbelle style="width:100%;margin-top:8px">Gelmedi belle (${t.filter(o => n.sec.has(o.id)).length})</button>` : `<div class="ok" style="margin-top:6px">Ähli talyplar fotoda tapyldy.</div>`;
+  }
+  if (n.suratYok.length) h += `<div class="muted" style="margin-top:6px">Suraty ýok (barlanmady): ${ad(n.suratYok)}</div>`;
+  if (n.yuzsiz.length) h += `<div class="muted" style="margin-top:6px">Suratynda ýüz tanalmady (barlanmady): ${ad(n.yuzsiz)}</div>`;
+  return h + `<button data-yuzyap style="width:100%;margin-top:8px">Ýap</button></div>`;
 }
 function grupCiz() {
   const g = grup(), ana = $("#ana");
@@ -981,7 +1039,8 @@ function grupCiz() {
       <input type="date" id="tarih" value="${y.tarih}" min="${sinir()}" max="${bugun()}"></div>
     ${dync ? `<div class="panel" role="alert" style="border-color:var(--late);background:var(--late-bg);color:var(--late);font-weight:600;text-align:center">${prak ? "" : "😴 "}${gulpMsg}</div>` : ""}
     ${gunlerHtml(g, y, tarihler, kayitlar)}
-    ${g.ogr.length && !dync ? `<div class="row" style="align-items:center"><button class="ava" style="width:64px;height:64px;border-radius:10px" data-gf data-foto="g:${g.id}:${y.tarih}" aria-label="Topar suraty">📷</button><div style="flex:1"><b>Topar suraty</b><div class="muted">Ýoklama wagty topary suratlandyryň. Ýüzüne basyp görüň.</div></div></div>` : ""}
+    ${g.ogr.length && !dync ? `<div class="row" style="align-items:center"><button class="ava" style="width:64px;height:64px;border-radius:10px" data-gf data-foto="g:${g.id}:${y.tarih}" aria-label="Topar suraty">📷</button><div style="flex:1"><b>Topar suraty</b><div class="muted">Ýoklama wagty topary suratlandyryň. Ýüzüne basyp görüň.</div></div><button class="kicik" data-yuz>🔍 Barla</button></div>` : ""}
+    ${yuzHtml(g, y)}
     <h2>Talyp sanawy <span class="muted">${y.kayitli ? '· <span class="ok">Ýatda saklandy</span>' : "· Ýatda saklanylmady"}</span></h2>
     ${g.ogr.length ? '<div class="muted">Gelmedik talybyn üssüne basyñ.</div>' : '<p class="muted">Ilki bilen talyp goşuñ (aşakda).</p>'}
     <div id="liste">${g.ogr.map((o, i) => {
@@ -1001,6 +1060,12 @@ function grupCiz() {
 
   ana.querySelectorAll("[data-fo]").forEach(b => b.onclick = e => { e.stopPropagation(); fotoGor("o:" + b.dataset.fo, g.ogr.find(o => o.id === b.dataset.fo).ad, 320, 0.8, false); });
   const gf = ana.querySelector("[data-gf]"); if (gf) gf.onclick = () => fotoGor("g:" + g.id + ":" + y.tarih, g.ad + " · " + tgoster(y.tarih), 1280, 0.7, true);
+  const yb = ana.querySelector("[data-yuz]"); if (yb) yb.onclick = () => yuzBarla(g, y.tarih);
+  ana.querySelectorAll("[data-yc]").forEach(c => c.onchange = () => { c.checked ? yuzNetije.sec.add(c.dataset.yc) : yuzNetije.sec.delete(c.dataset.yc); ciz(); });
+  const yy = ana.querySelector("[data-yuzyap]"); if (yy) yy.onclick = () => { yuzNetije = null; ciz(); };
+  const ybl = ana.querySelector("[data-yuzbelle]"); if (ybl) ybl.onclick = () => {
+    yuzNetije.tapylmadyk.filter(o => yuzNetije.sec.has(o.id) && !y.yok.has(o.id) && !y.gija.has(o.id) && !gadagan(gorunum.kurs, o)).forEach(o => y.yok.add(o.id));
+    yuzNetije = null; tazele(); };
   const tazele = () => { const sc = window.scrollY; y.kayitli = false; ciz(); window.scrollTo(0, sc); };
   $("#tarih").onchange = e => { if (e.target.value) { yoklama = tarihAc(g, e.target.value); ciz(); } };
   ana.querySelectorAll("[data-t]").forEach(b => b.onclick = () => { yoklama = tarihAc(g, b.dataset.t); gunAc = false; ciz(); });
